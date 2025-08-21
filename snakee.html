@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snake Animado 🐍</title>
+<style>
+:root{--bg:#0b1220;--panel:#0f172a;--grid1:#0c1830;--grid2:#0a1528;--text:#e5e7eb;--snake-head:#22c55e;--snake-body:#16a34a;--food:#ff4d4d}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:radial-gradient(1000px 700px at 70% 0%,#13203a 0%,var(--bg) 55%);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Helvetica,Arial}
+.wrap{min-height:100%;display:grid;grid-template-rows:auto 1fr auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px clamp(14px,3vw,28px)}
+h1{margin:0;font-size:clamp(18px,2.6vw,28px)}
+.btn{border:1px solid #263243;background:linear-gradient(180deg,#142033,#0b1220);color:inherit;padding:8px 12px;border-radius:12px;font-weight:700;cursor:pointer}
+.badge{background:#0b1220cc;border:1px solid #263243;padding:6px 10px;border-radius:999px;font-weight:600}
+main{display:grid;place-items:center;padding:10px}
+.board{position:relative;width:min(92vw,640px);aspect-ratio:1;border:1px solid #263243;border-radius:18px;overflow:hidden;background:repeating-linear-gradient(45deg,var(--grid2),var(--grid2) 12px,var(--grid1) 12px,var(--grid1) 24px);box-shadow:0 10px 40px #0007}
+canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+.overlay{position:absolute;inset:0;display:grid;place-items:center;background:#0b1220aa;opacity:0;pointer-events:none;transition:opacity .2s}
+.overlay.show{opacity:1;pointer-events:auto}
+.card{background:var(--panel);border:1px solid #263243;padding:18px;border-radius:14px;text-align:center;max-width:85%}
+.controls{position:absolute;inset:auto 0 10px 0;display:grid;place-items:center}
+.dpad{display:grid;grid-template-columns:64px 64px 64px;grid-template-rows:64px 64px 64px;gap:8px}
+.dpad .ghost{visibility:hidden}
+.dpad button{border-radius:14px;border:1px solid #263243;background:#0b1220;color:var(--text);font-weight:800}
+footer{opacity:.8;text-align:center;padding:10px 0 16px;font-size:12px}
+@media (min-width:860px){.controls{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>Snake Animado 🐍</h1>
+<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+<span class="badge">Pontuação: <b id="score">0</b></span>
+<span class="badge">Recorde: <b id="best">0</b></span>
+<button class="btn" id="btn-toggle">▶️ Jogar</button>
+<button class="btn" id="btn-restart" title="R">🔁 Reiniciar</button>
+</div>
+</header>
+<main>
+<div class="board">
+<canvas id="c" width="600" height="600"></canvas>
+<div class="overlay" id="ov">
+<div class="card">
+<h3 id="ov-title">Pronto?</h3>
+<p>Controles: Setas ou WASD · <kbd>Espaço</kbd>/<kbd>P</kbd> pausa, <kbd>R</kbd> reinicia.</p>
+<button class="btn" id="btn-play">▶️ Jogar</button>
+</div>
+</div>
+<div class="controls">
+<div class="dpad">
+<span class="ghost"></span><button data-d="up">▲</button><span class="ghost"></span>
+<button data-d="left">◀</button><span class="ghost"></span><button data-d="right">▶</button>
+<span class="ghost"></span><button data-d="down">▼</button><span class="ghost"></span>
+</div>
+</div>
+</div>
+</main>
+</div>
+<script>
+const CELL=20, GRID=30;
+const SPEED_START=130, SPEED_MIN=60, SPEED_STEP=4;
+
+const cv=document.getElementById('c'), ct=cv.getContext('2d');
+const scoreEl=document.getElementById('score');
+const bestEl=document.getElementById('best');
+const ov=document.getElementById('ov');
+const ovTitle=document.getElementById('ov-title');
+const btnPlay=document.getElementById('btn-play');
+const btnToggle=document.getElementById('btn-toggle');
+const btnRestart=document.getElementById('btn-restart');
+
+let snake, dir, nextDir, food, score, best, loop, speed, running, justAte;
+
+const rand=n=>Math.floor(Math.random()*n);
+const eq=(a,b)=>a.x===b.x&&a.y===b.y;
+
+function loadBest(){return Number(localStorage.getItem('snake_best')||0)}
+function saveBest(v){localStorage.setItem('snake_best',String(v))}
+
+function reset(){
+  snake=[{x:14,y:15},{x:13,y:15},{x:12,y:15}];
+  dir=nextDir={x:1,y:0};
+  food=spawnFood();
+  score=0; speed=SPEED_START; running=false; justAte=false;
+  scoreEl.textContent=score; best=loadBest(); bestEl.textContent=best;
+  draw(); overlay(true,'Pronto?'); btnToggle.textContent='▶️ Jogar';
+}
+
+function overlay(show,title){ovTitle.textContent=title||''; ov.classList.toggle('show',!!show)}
+function spawnFood(){
+  let p; do{ p={x:rand(GRID),y:rand(GRID)} }while(snake?.some(s=>eq(s,p))); return p;
+}
+function start(){ if(running) return; running=true; overlay(false); btnToggle.textContent='⏸️ Pausar'; tick(); }
+function pause(){ running=false; overlay(true,'Pausado'); btnToggle.textContent='▶️ Jogar'; clearTimeout(loop); }
+function restart(){ clearTimeout(loop); reset(); }
+function tick(){ if(!running) return; step(); loop=setTimeout(tick,speed); }
+
+function step(){
+  dir=nextDir;
+  const head={x:(snake[0].x+dir.x+GRID)%GRID,y:(snake[0].y+dir.y+GRID)%GRID};
+  if(snake.some(s=>eq(s,head))){ return gameOver(); }
+  snake.unshift(head);
+  if(eq(head,food)){
+    score+=1;
+    scoreEl.textContent=score;
+    food=spawnFood(); justAte=true; speed=Math.max(SPEED_MIN,speed-SPEED_STEP);
+  }
+  if(!justAte) snake.pop(); justAte=false;
+  draw();
+}
+
+function gameOver(){ running=false; clearTimeout(loop); if(score>best){best=score; saveBest(best); bestEl.textContent=best;} overlay(true,'Fim de jogo'); btnToggle.textContent='▶️ Jogar'; }
+
+function lerp(a,b,t){return a+(b-a)*t;}
+
+function draw(){
+  ct.clearRect(0,0,cv.width,cv.height);
+  for(let y=0;y<GRID;y++) for(let x=0;x<GRID;x++) if((x+y)%2===0){ ct.fillStyle='#0b162b'; ct.fillRect(x*CELL,y*CELL,CELL,CELL); }
+  // Food animado tipo maçã 3D
+  const t=performance.now()/300;
+  const fx=food.x*CELL+CELL/2; const fy=food.y*CELL+CELL/2;
+  ct.fillStyle='red';
+  ct.beginPath();
+  ct.ellipse(fx,fy,CELL/2+Math.sin(t)*2,CELL/2+Math.cos(t)*2,0,0,2*Math.PI);
+  ct.fill();
+  ct.fillStyle='green'; ct.beginPath(); ct.arc(fx,fy-CELL/2*0.6,4,0,2*Math.PI); ct.fill();
+  // Cobra com bordas suaves
+  snake.forEach((s,i)=>{
+    const isHead=i===0; let x=s.x*CELL, y=s.y*CELL;
+    ct.fillStyle=isHead?'#22c55e':'#16a34a';
+    ct.fillRect(x+2,y+2,CELL-4,CELL-4);
+    if(isHead){ ct.fillStyle='#0b1220'; ct.beginPath(); ct.arc(x+6,y+6,2,0,7); ct.arc(x+CELL-6,y+6,2,0,7); ct.fill(); }
+  });
+}
+
+function setDir(x,y){ if(x===-dir.x&&y===-dir.y) return; nextDir={x,y}; }
+window.addEventListener('keydown',e=>{ const k=e.key.toLowerCase();
+  if(k==='arrowup'||k==='w') setDir(0,-1); else if(k==='arrowdown'||k==='s') setDir(0,1);
+  else if(k==='arrowleft'||k==='a') setDir(-1,0); else if(k==='arrowright'||k==='d') setDir(1,0);
+  else if(k===' '||k==='p') running?pause():start(); else if(k==='r') restart(); });
+document.querySelector('.dpad').addEventListener('click',e=>{ const b=e.target.closest('button[data-d]'); if(!b)return; const m={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]}; const [x,y]=m[b.dataset.d]; setDir(x,y); if(!running) start(); });
+btnPlay.addEventListener('click',start); btnToggle.addEventListener('click',()=> running?pause():start()); btnRestart.addEventListener('click',restart);
+reset();
+</script>
+</body>
+</html>
